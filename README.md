@@ -48,17 +48,17 @@ See [architecture.md](architecture.md) for a detailed walkthrough of each step.
 
 ## Tech Stack
 
-| Layer | Technology |
-|---|---|
-| **ML Model** | [distil-whisper/distil-large-v3](https://huggingface.co/distil-whisper/distil-large-v3) (1.5 GB, float16) |
-| **ML Framework** | HuggingFace Transformers 4.39.0 · PyTorch 2.1.0 |
-| **Inference runtime** | AWS SageMaker Async Inference — [docs](https://docs.aws.amazon.com/sagemaker/latest/dg/async-inference.html) |
-| **Compute** | `ml.g5.xlarge` (NVIDIA A10G GPU, 24 GB VRAM) |
-| **Container** | SageMaker HuggingFace DLC (Python 3.10) — [docs](https://docs.aws.amazon.com/sagemaker/latest/dg/hugging-face.html) |
-| **Storage** | Amazon S3 (model artifacts, audio input, transcript output) |
-| **Audio splitting** | ffmpeg (static binary, stream-copy — zero quality loss) |
-| **SDK** | `boto3` · `sagemaker` Python SDK |
-| **Language** | Python 3.10 |
+| Layer                 | Technology                                                                                                          |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| **ML Model**          | [distil-whisper/distil-large-v3](https://huggingface.co/distil-whisper/distil-large-v3) (1.5 GB, float16)           |
+| **ML Framework**      | HuggingFace Transformers 4.39.0 · PyTorch 2.1.0                                                                     |
+| **Inference runtime** | AWS SageMaker Async Inference — [docs](https://docs.aws.amazon.com/sagemaker/latest/dg/async-inference.html)        |
+| **Compute**           | `ml.g5.xlarge` (NVIDIA A10G GPU, 24 GB VRAM)                                                                        |
+| **Container**         | SageMaker HuggingFace DLC (Python 3.10) — [docs](https://docs.aws.amazon.com/sagemaker/latest/dg/hugging-face.html) |
+| **Storage**           | Amazon S3 (model artifacts, audio input, transcript output)                                                         |
+| **Audio splitting**   | ffmpeg (static binary, stream-copy — zero quality loss)                                                             |
+| **SDK**               | `boto3` · `sagemaker` Python SDK                                                                                    |
+| **Language**          | Python 3.10                                                                                                         |
 
 ---
 
@@ -85,30 +85,27 @@ WHISPER_INSTANCE_TYPE  = "ml.g5.xlarge"
 
 Then run the cells in order:
 
-| Section | What it does |
-|---|---|
-| **0 — Setup** | Imports, boto3/SageMaker clients, helper functions |
-| **1a — Package model** | Downloads distil-large-v3 from HuggingFace Hub, bundles with `inference.py`, uploads `model.tar.gz` to S3 *(one-time)* |
-| **1b — Deploy endpoint** | Creates the SageMaker Async Inference endpoint *(one-time)* |
-| **2 — Method 1** | Single-shot transcription of the entire file |
-| **3 — Method 2** | Chunked parallel transcription with ffmpeg |
-| **4 — Cleanup** | Deletes the endpoint to stop GPU charges |
+| Section                  | What it does                                                                                                           |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| **0 — Setup**            | Imports, boto3/SageMaker clients, helper functions                                                                     |
+| **1a — Package model**   | Downloads distil-large-v3 from HuggingFace Hub, bundles with `inference.py`, uploads `model.tar.gz` to S3 _(one-time)_ |
+| **1b — Deploy endpoint** | Creates the SageMaker Async Inference endpoint _(one-time)_                                                            |
+| **2 — Method**           | Single-shot transcription of the entire file                                                                           |
+| **3 — Cleanup**          | Deletes the endpoint to stop GPU charges                                                                               |
 
 ---
 
-## Two Transcription Methods
+## Transcription Method
 
-| | **Method 1 — Single-shot** | **Method 2 — Chunked (parallel)** |
-|---|---|---|
-| How it works | One request for the whole file | Audio split into 8-min chunks; all chunks submitted concurrently |
-| Speed (2.5 h podcast, 1 instance) | ~100 s | ~100 s (chunks queue on one GPU) |
-| Speed (2.5 h podcast, N instances) | ~100 s | ~100 s ÷ N (true parallelism) |
-| Failure recovery | Full retry on failure | Retry only the failed chunk |
-| SageMaker invocations | 1 | N chunks |
-| Requires ffmpeg | No | Yes |
-| **When to use** | Simple workloads, quota concerns | Production, high volume, long recordings |
-
-> **Parallelism note:** Method 2 provides wall-clock speedup only when the endpoint scales to multiple instances (`initial_instance_count=N` or via auto-scaling). On a single `ml.g5.xlarge`, chunks queue on the one GPU and the total time is similar to Method 1. The primary benefit of Method 2 on a single instance is **fault tolerance**.
+| **Method**                         | **Single-shot**                  |
+| ---------------------------------- | -------------------------------- | --- |
+| How it works                       | One request for the whole file   |
+| Speed (2.5 h podcast, 1 instance)  | ~100 s                           |
+| Speed (2.5 h podcast, N instances) | ~100 s                           |
+| Failure recovery                   | Full retry on failure            |
+| SageMaker invocations              | 1                                |
+| Requires ffmpeg                    | No                               | Yes |
+| **When to use**                    | Simple workloads, quota concerns |
 
 ---
 
@@ -116,10 +113,9 @@ Then run the cells in order:
 
 Tested on a 2.5-hour Lex Fridman podcast episode (1.5 GB WAV, `eu-central-1`):
 
-| Method | Wall-clock time | Instances |
-|---|---|---|
-| Method 1 (single-shot) | ~102 s | 1 × ml.g5.xlarge |
-| Method 2 (18 chunks) | ~101 s | 1 × ml.g5.xlarge |
+| Method              | Wall-clock time | Instances        |
+| ------------------- | --------------- | ---------------- |
+| Method(single-shot) | ~102 s          | 1 × ml.g5.xlarge |
 
 ---
 
@@ -133,14 +129,17 @@ SageMaker Async Inference only charges while the endpoint is running — delete 
 ## Links
 
 ### Model
+
 - [distil-whisper/distil-large-v3 on HuggingFace](https://huggingface.co/distil-whisper/distil-large-v3)
 - [distil-whisper research paper](https://arxiv.org/abs/2311.00430)
 
 ### AWS SageMaker Documentation
+
 - [SageMaker Async Inference overview](https://docs.aws.amazon.com/sagemaker/latest/dg/async-inference.html)
 - [Create an Async Inference endpoint](https://docs.aws.amazon.com/sagemaker/latest/dg/async-inference-create-endpoint.html)
 - [HuggingFace containers on SageMaker](https://docs.aws.amazon.com/sagemaker/latest/dg/hugging-face.html)
 - [SageMaker instance types](https://aws.amazon.com/sagemaker/pricing/)
 
 ### Inspiration
+
 - [insanely-fast-whisper](https://github.com/Vaibhavs10/insanely-fast-whisper) — the local Whisper pipeline that inspired this cloud deployment

@@ -75,6 +75,7 @@ The tarball is uploaded to S3. The endpoint never needs outbound internet access
 A SageMaker [HuggingFace DLC](https://docs.aws.amazon.com/sagemaker/latest/dg/hugging-face.html) container is deployed as an [Async Inference endpoint](https://docs.aws.amazon.com/sagemaker/latest/dg/async-inference.html) on `ml.g5.xlarge` (NVIDIA A10G, 24 GB VRAM).
 
 Key configuration:
+
 - `AsyncInferenceConfig` sets separate S3 prefixes for output and failures.
 - `MMS_DEFAULT_RESPONSE_TIMEOUT = 3600` allows up to 1 hour per request (covers very long recordings).
 
@@ -110,12 +111,13 @@ Client                          SageMaker Async                    S3
 
 The custom handler implements two SageMaker lifecycle hooks:
 
-| Hook | Responsibility |
-|---|---|
-| `model_fn(model_dir)` | Load model weights from `/opt/ml/model/` (the extracted tarball); build the HuggingFace `pipeline` object; runs **once** at cold start |
+| Hook                                     | Responsibility                                                                                                                                    |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model_fn(model_dir)`                    | Load model weights from `/opt/ml/model/` (the extracted tarball); build the HuggingFace `pipeline` object; runs **once** at cold start            |
 | `transform_fn(model, request_body, ...)` | Parse the JSON payload, download the audio from S3 to a temp file, run `pipeline(audio_path, return_timestamps=True)`, return the JSON transcript |
 
 Pipeline configuration on `ml.g5.xlarge`:
+
 - `torch_dtype=float16` — halves VRAM usage
 - `chunk_length_s=30` — Whisper's native attention window
 - `batch_size=24` — saturates the A10G for maximum throughput
@@ -124,48 +126,13 @@ Pipeline configuration on `ml.g5.xlarge`:
 
 ---
 
-## Method 2: Chunked Parallel Architecture
-
-```mermaid
-flowchart LR
-    AUDIO["Audio File\n(any length)"]
-    FFMPEG["ffmpeg\nstream-copy split\n8-min chunks"]
-    
-    AUDIO --> FFMPEG
-
-    FFMPEG --> C0["chunk_0000.wav"]
-    FFMPEG --> C1["chunk_0001.wav"]
-    FFMPEG --> CN["chunk_N.wav"]
-
-    C0 -->|"async invoke"| EP["SageMaker Async\nEndpoint"]
-    C1 -->|"async invoke"| EP
-    CN -->|"async invoke"| EP
-
-    EP --> R0["result_0.json\n(timestamp offset: 0s)"]
-    EP --> R1["result_1.json\n(timestamp offset: 480s)"]
-    EP --> RN["result_N.json\n(timestamp offset: N×480s)"]
-
-    R0 --> MERGE["Merge + shift\ntimestamps"]
-    R1 --> MERGE
-    RN --> MERGE
-
-    MERGE --> FINAL["Final transcript\n(text + segments)"]
-```
-
-All chunk requests are submitted concurrently via `invoke_endpoint_async`. On a **single** instance, chunks are processed sequentially on the GPU but submitted in parallel, giving the same ~100 s total as a single-shot request. On **multiple instances**, chunks truly run in parallel and wall-clock time scales as `total_time / N`.
-
-> **Reference:** [Auto-scale a SageMaker endpoint](https://docs.aws.amazon.com/sagemaker/latest/dg/endpoint-auto-scaling.html)
-
----
-
 ## Infrastructure Summary
 
-| Component | Value |
-|---|---|
-| Instance | `ml.g5.xlarge` (NVIDIA A10G, 24 GB VRAM) |
-| Container | SageMaker HuggingFace DLC — PyTorch 2.1.0 / Transformers 4.37 / Python 3.10 |
-| Model | [distil-whisper/distil-large-v3](https://huggingface.co/distil-whisper/distil-large-v3) |
-| Invocation mode | Async (S3-in / S3-out, up to 1 h timeout) |
-| Chunk size (Method 2) | 480 s (8 min) |
-| Max request timeout | 3600 s |
-| Approx. cost | ~$1.41 / hr on-demand (`eu-central-1`) |
+| Component           | Value                                                                                   |
+| ------------------- | --------------------------------------------------------------------------------------- |
+| Instance            | `ml.g5.xlarge` (NVIDIA A10G, 24 GB VRAM)                                                |
+| Container           | SageMaker HuggingFace DLC — PyTorch 2.1.0 / Transformers 4.37 / Python 3.10             |
+| Model               | [distil-whisper/distil-large-v3](https://huggingface.co/distil-whisper/distil-large-v3) |
+| Invocation mode     | Async (S3-in / S3-out, up to 1 h timeout)                                               |
+| Max request timeout | 3600 s                                                                                  |
+| Approx. cost        | ~$1.41 / hr on-demand (`eu-central-1`)                                                  |
